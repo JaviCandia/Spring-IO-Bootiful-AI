@@ -2,22 +2,52 @@ package com.example.javiersillo.doghouse;
 
 import org.springaicommunity.agent.tools.SkillsTool;
 import org.springframework.ai.chat.client.ChatClient;
+import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
 import org.springframework.ai.chat.client.advisor.ToolCallingAdvisor;
+import org.springframework.ai.chat.client.advisor.vectorstore.QuestionAnswerAdvisor;
+import org.springframework.ai.chat.memory.ChatMemory;
+import org.springframework.ai.chat.memory.MessageWindowChatMemory;
+import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository;
+import org.springframework.ai.document.Document;
 import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.data.annotation.Id;
+import org.springframework.data.repository.ListCrudRepository;
 import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
+
+import javax.sql.DataSource;
+import java.util.List;
 
 @SpringBootApplication
 public class DoghouseApplication {
 
     public static void main(String[] args) {
         SpringApplication.run(DoghouseApplication.class, args);
+    }
+
+    // This is like a conversation history for the llm
+    @Bean
+    MessageChatMemoryAdvisor chatMemoryAdvisor(DataSource dataSource) {
+        var jdbc = JdbcChatMemoryRepository
+                .builder()
+                .dataSource(dataSource)
+                .build();
+
+        var mwa = MessageWindowChatMemory
+                .builder()
+                .chatMemoryRepository(jdbc)
+                .build();
+
+        return MessageChatMemoryAdvisor
+                .builder(mwa)
+                .build();
     }
 
     // This is like an interceptor for the calls to the llm
@@ -28,6 +58,18 @@ public class DoghouseApplication {
                 .conversationHistoryEnabled(true)
                 .build();
     }
+
+    @Bean
+    QuestionAnswerAdvisor questionAnswerAdvisor(VectorStore vectorStore) {
+        return QuestionAnswerAdvisor.builder(vectorStore).build();
+    }
+}
+
+
+record Dog(@Id int id, String name, String description) {
+}
+
+interface DogRepository extends ListCrudRepository<Dog, Integer> {
 }
 
 @Controller
@@ -36,8 +78,22 @@ class AssistantController {
     private final ChatClient chatClient;
 
     AssistantController(
+            QuestionAnswerAdvisor questionAnswerAdvisor,
+            DogRepository dogRepository,
+            VectorStore vectorStore,
+            MessageChatMemoryAdvisor chatMemoryAdvisor,
             ToolCallingAdvisor toolCallAdvisor,
             ChatClient.Builder chatClient) {
+
+
+        dogRepository.findAll().forEach(dog -> {
+            var dogument = new Document("id: %s, name: %s, description: %s".formatted(
+                    dog.id(), dog.name(), dog.description()
+            ));
+            vectorStore.add(List.of(dogument));
+        });
+
+
         // System prompt: gives personality to the llm
         var system = """
                 You are an AI powered assistant to help people adopt a dog from the adoptions agency named Pooch Palace\\s
@@ -63,7 +119,7 @@ class AssistantController {
         // Note: dependency pooch-palace is a skill that contains facts about cats
         this.chatClient = chatClient
                 .defaultSystem(system)
-                .defaultAdvisors(toolCallAdvisor)
+                .defaultAdvisors(chatMemoryAdvisor, questionAnswerAdvisor, toolCallAdvisor)
                 .defaultTools(skill)
                 .build();
     }
@@ -72,6 +128,7 @@ class AssistantController {
     String ask(@RequestParam String question) {
         return this.chatClient
                 .prompt()
+                .advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, "javi-sesion-1"))
                 .user(question)
                 .call()
                 .content();
