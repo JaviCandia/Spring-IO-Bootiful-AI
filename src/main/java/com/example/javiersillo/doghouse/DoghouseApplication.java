@@ -1,5 +1,9 @@
 package com.example.javiersillo.doghouse;
 
+import java.util.List;
+
+import javax.sql.DataSource;
+
 import org.springaicommunity.agent.tools.SkillsTool;
 import org.springframework.ai.chat.client.ChatClient;
 import org.springframework.ai.chat.client.advisor.MessageChatMemoryAdvisor;
@@ -10,6 +14,7 @@ import org.springframework.ai.chat.memory.MessageWindowChatMemory;
 import org.springframework.ai.chat.memory.repository.jdbc.JdbcChatMemoryRepository;
 import org.springframework.ai.document.Document;
 import org.springframework.ai.model.tool.ToolCallingManager;
+import org.springframework.ai.tool.ToolCallbackProvider;
 import org.springframework.ai.vectorstore.VectorStore;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
@@ -21,9 +26,6 @@ import org.springframework.stereotype.Controller;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.ResponseBody;
-
-import javax.sql.DataSource;
-import java.util.List;
 
 @SpringBootApplication
 public class DoghouseApplication {
@@ -78,6 +80,7 @@ class AssistantController {
     private final ChatClient chatClient;
 
     AssistantController(
+            ToolCallbackProvider dogAdoptionScheduler,
             QuestionAnswerAdvisor questionAnswerAdvisor,
             DogRepository dogRepository,
             VectorStore vectorStore,
@@ -119,6 +122,7 @@ class AssistantController {
         // Note: dependency pooch-palace is a skill that contains facts about cats
         this.chatClient = chatClient
                 .defaultSystem(system)
+                .defaultTools(dogAdoptionScheduler)
                 .defaultAdvisors(chatMemoryAdvisor, questionAnswerAdvisor, toolCallAdvisor)
                 .defaultTools(skill)
                 .build();
@@ -126,11 +130,26 @@ class AssistantController {
 
     @GetMapping("/ask")
     String ask(@RequestParam String question) {
+        // Normal Response (method type should be string):
         return this.chatClient
-                .prompt()
-                .advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, "javi-sesion-1"))
-                .user(question)
-                .call()
-                .content();
+               .prompt()
+               .advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, "javi-sesion-1"))
+               .user(question)
+               .call()
+               .content();
+
+        // Formatted response (method type should be DogAdoptionSuggestion):
+        // return this.chatClient
+        //         .prompt()
+        //         .advisors(advisor -> advisor.param(ChatMemory.CONVERSATION_ID, "javi-sesion-1"))
+        //         .user(question)
+        //         .call()
+        //         .entity(DogAdoptionSuggestion.class);
     }
+}
+
+
+
+// This record help us to format the response
+record DogAdoptionSuggestion(int id, String name) {
 }
